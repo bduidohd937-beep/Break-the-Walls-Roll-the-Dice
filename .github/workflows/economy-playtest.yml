@@ -1,0 +1,57 @@
+name: Economy candidate playtest
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "e2e/economy-playtest.config.mjs"
+      - "e2e/tests/economy.playtest.mjs"
+      - ".github/workflows/economy-playtest.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [main, zero, wallet]
+    env:
+      BTWRD_VARIANT: ${{ matrix.variant }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Apply existing candidate changes only in the runner
+        run: |
+          set -eu
+          BASE=3ff851a1509a7ce403e8f6da2d28b3e63708cd59
+          case "$BTWRD_VARIANT" in
+            main) exit 0 ;;
+            zero) CANDIDATE=b73708b1dfaf6591e9181bf136a60112568a2df3 ;;
+            wallet) CANDIDATE=0915a76a5ae7f39a3a747e7b18c802a1a2975849 ;;
+          esac
+          git diff --binary "$BASE" "$CANDIDATE" -- src/App.tsx src/game/systems/battleEconomy.ts src/game/systems/battleEconomy.test.ts src/game/systems/kingdom.ts > /tmp/economy.patch
+          git apply --check /tmp/economy.patch
+          git apply /tmp/economy.patch
+          git diff --stat
+      - run: npm ci
+      - run: npm run check
+      - run: npm install --prefix e2e --no-package-lock
+      - working-directory: e2e
+        run: npx playwright install --with-deps chromium
+      - working-directory: e2e
+        run: npx playwright test --config economy-playtest.config.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: economy-${{ matrix.variant }}
+          path: |
+            e2e/economy-results.json
+            e2e/test-results/
+          if-no-files-found: warn
